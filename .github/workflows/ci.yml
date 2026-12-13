@@ -1,0 +1,15 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  hookcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: 语法检查
+        run: python3 -m py_compile tools/hookcheck.py tools/sync_upstream.py
+      - name: 上游钩子点检查（只读）
+        run: python3 tools/sync_upstream.py

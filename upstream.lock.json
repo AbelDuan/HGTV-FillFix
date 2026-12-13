@@ -1,0 +1,82 @@
+{
+  "schema": 1,
+  "upstream": {
+    "tag": "1.4.1.8",
+    "versionName": "1.4.1.8",
+    "versionCode": 113,
+    "apk": {
+      "name": "HGTV_1.4.1.8.apk",
+      "size": 4008414,
+      "sha256": "3678ad0d30d6c8fc113188b32cc6f67583a781e2ba6e1b981c36ef69e282bc3d"
+    },
+    "checkedAt": "2026-12-13T05:58:01+00:00"
+  },
+  "hooks": {
+    "classesDexSha256": "f8e2b26a3e63ff18581b9013116b26d34dc348aecd17133876fdf0de0e282fdd",
+    "frame": {
+      "found": true,
+      "methods": [
+        "<init>(Landroid/content/Context;Landroid/util/AttributeSet;)V",
+        "getResizeMode()I",
+        "onMeasure(II)V",
+        "setAspectRatio(F)V",
+        "setAspectRatioListener(LA0/b;)V",
+        "setResizeMode(I)V"
+      ],
+      "int_fields": [
+        "d"
+      ],
+      "float_fields": [
+        "c"
+      ]
+    },
+    "compatible": true,
+    "checks": [
+      {
+        "id": "frame_class",
+        "ok": true,
+        "detail": "AspectRatioFrameLayout 类存在"
+      },
+      {
+        "id": "frame_on_measure",
+        "ok": true,
+        "detail": "onMeasure(II)V 存在"
+      },
+      {
+        "id": "frame_set_resize_mode",
+        "ok": true,
+        "detail": "setResizeMode(I)V 存在"
+      },
+      {
+        "id": "frame_set_aspect_ratio",
+        "ok": true,
+        "detail": "setAspectRatio(F)V 存在"
+      },
+      {
+        "id": "frame_int_field",
+        "ok": true,
+        "detail": "实例 int 字段 ['d']"
+      },
+      {
+        "id": "player_view_set_resize_mode",
+        "ok": true,
+        "detail": "PlayerView.setResizeMode(I)V 存在"
+      }
+    ]
+  },
+  "module": {
+    "name": "HGTV-FillFix",
+    "version": "1.0.0",
+    "minApiVersion": 100,
+    "targetApiVersion": 102,
+    "scope": "com.hgtv.star"
+  },
+  "history": [
+    {
+      "tag": "1.4.1.8",
+      "versionName": "1.4.1.8",
+      "checkedAt": "2026-12-13T05:58:01+00:00",
+      "compatible": true
+    }
+  ]
+}

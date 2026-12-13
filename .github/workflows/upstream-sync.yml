@@ -1,0 +1,43 @@
+name: upstream-sync
+
+on:
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 检查上游 Release 与钩子点
+        id: check
+        continue-on-error: true
+        run: python3 tools/sync_upstream.py --write
+
+      - name: 提交锁文件
+        run: |
+          if git diff --quiet -- upstream.lock.json; then
+            echo "上游无变化"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add upstream.lock.json
+          git commit -m "chore: 上游兼容性检查 $(date -u +%F)"
+          git push
+
+      - name: 不兼容时留 issue
+        if: steps.check.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "上游 HGTV 钩子点变化，需要适配模块" \
+            --body "upstream-sync 检测到最新 APK 不再满足钩子点。请查看本次 Actions 日志与 upstream.lock.json 的 checks，按 MAINTAINING.md 处理。" || true
+          exit 1
