@@ -9,7 +9,7 @@
       "size": 4008414,
       "sha256": "3678ad0d30d6c8fc113188b32cc6f67583a781e2ba6e1b981c36ef69e282bc3d"
     },
-    "checkedAt": "2026-12-13T05:58:01+00:00"
+    "checkedAt": "2026-12-13T06:23:29+00:00"
   },
   "hooks": {
     "classesDexSha256": "f8e2b26a3e63ff18581b9013116b26d34dc348aecd17133876fdf0de0e282fdd",
@@ -64,12 +64,14 @@
       }
     ]
   },
-  "module": {
+  "patch": {
     "name": "HGTV-FillFix",
-    "version": "1.0.0",
-    "minApiVersion": 100,
-    "targetApiVersion": 102,
-    "scope": "com.hgtv.star"
+    "cert_sha256": "fc81a3cc3edce3fc335840df92e832f9ba3c9be8758b00e38380b386be6508be",
+    "keystore_alias": "hgtvfork",
+    "changes": [
+      "AspectRatioFrameLayout 方向守卫",
+      "正版证书哈希替换为补丁包证书"
+    ]
   },
   "history": [
     {
