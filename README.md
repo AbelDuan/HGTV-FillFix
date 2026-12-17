@@ -71,7 +71,7 @@ bash scripts/build.sh                    # 直接出对应新版本的补丁包
 - 上游换了 ExoPlayer / 改了布局算法：`sync` 退出 1，`checks` 里指出失效项（类/方法/字段），按 [MAINTAINING.md](MAINTAINING.md) 调整 `tools/guard-smali` 与注入点后重跑。
 - GitHub Actions 每天跑一次 `upstream-sync`，把兼容性结果提交到 `upstream.lock.json`。
 
-当前已验证：**1.4.1.9（versionCode 114）**；补丁包签名证书 SHA-256 `fc81a3cc…08be`。
+当前已验证：**1.4.2（versionCode 115）**；补丁包签名证书 SHA-256 `fc81a3cc…08be`。
 
 ## 目录
 
