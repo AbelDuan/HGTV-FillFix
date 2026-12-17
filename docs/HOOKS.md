@@ -55,3 +55,14 @@ R8 会改私有字段名（1.4.1.8 里 `resizeMode` 叫 `d`，`aspectRatio` 叫 
 ## 更新检查
 
 `r1/e` 里 `cmp-long` + `if-lez` 的比较：只有远端 `versionCode > 已安装 versionCode` 才提示更新。补丁包版本号与上游一致，因此不会误报；上游发新版后会正常提示（安装官方包会覆盖补丁，跟新版本请用本仓库的包）。
+
+## 首页加载（1.4.2 新增）
+
+| 位置 | 注入 |
+| --- | --- |
+| `T0/A0` 失败分支（`:cond_f` 前） | 记录异常链 → `Guard.allowFeedRetry(index)` 决定是否延迟重调 `S0.m(time, index, false)`（与界面「点此重试」同一入口） |
+| `O0/Z2.h` 异常表 | 同一 try 区间的 `V5SignatureFailedException` 改走 `IOException` 处理器（继续回退其它主机/路径） |
+| `O0/m0`（`AbstractC0221m0.p`） | 删除「`instance-of V5SignatureFailedException` 就重抛」的分支，按普通失败继续轮询 |
+
+定位特征字符串：`推荐流播放准备失败`（A0）、`model_batch`（Z2）、`model_path`（m0）。
+构建报告 `patch-report.json` 里 `feed_retry_patched` 应为 1、`v5_z2_catches_rewired` 应为 9、`v5_p_rethrow_removed` 应为 1。

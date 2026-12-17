@@ -33,6 +33,19 @@ HGTV 只发布 APK，没有公开源码，想做成「装一个 App 就生效」
 
 `Guard` 是新增的小类（`com.abel.hgtv.fillfix.Guard`），运行时探测被 R8 改名的私有字段（本版 `d` / `c`），不依赖固定字段名。细节见 [docs/HOOKS.md](docs/HOOKS.md)。
 
+### 首页推荐加载修复（1.4.2 起）
+
+1.4.2 起上游官方 App 也会出现首页推荐「加载失败，点此重试」：解析流地址的
+`/novel/player/video_model/v1/`（X-Argus v5 签名）在**部分主机**上返回 HTTP 200 空 body（`V5SignatureFailedException`），
+而负责轮询主机的 `O0/Z2.h` 和 `AbstractC0221m0.p` 遇到这个异常会直接放弃，不再尝试其它主机。
+补丁做了三处加固（都在 `tools/patch_apk.py`，按 smali 特征字符串定位，不写死混淆类名）：
+
+- **V5 按普通 IO 失败回退**：把 `Z2.h` 各 try 块的 `V5SignatureFailedException` 处理器改成同区间的 `IOException` 处理器（9 处）；
+  并去掉 `p()` 里「遇 V5 立即重抛」的分支，让它继续轮询下一主机/路径；
+- **首页加载自动重试**：失败分支（`T0/A0`）在显示重试提示前，调用同一条恢复入口 `S0.m(JIZ)`，
+  按 1.5 s / 3.5 s / 7 s / 12 s 最多重试 4 次（同一索引 45 s 窗口计数），并把异常链打到 `HGTVFillFix` 日志；
+- **Guard 新增方法**：`allowFeedRetry` / `scheduleFeedRetry` / `logFeedError` / `feedStageNote`（纯诊断，不影响画面几何）。
+
 ## 安装
 
 ```sh

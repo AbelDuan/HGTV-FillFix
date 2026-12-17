@@ -32,6 +32,9 @@ java -cp "$D8_JAR" com.android.tools.r8.D8 --release --min-api 19 --lib "$ANDROI
 # 把 build/guard/dex/classes.dex 塞进一个空 APK，用 apktool d 反汇编，取出 smali 覆盖 tools/guard-smali/
 ```
 
+注意：Guard.java 里用了匿名 Runnable（`scheduleFeedRetry`），会多生成 `Guard$1.smali`；
+`patch_apk.py` 会复制 `tools/guard-smali/com/abel/hgtv/fillfix/` 下的**所有** `.smali`，生成后记得两个一起拷。
+
 ## 上游漂移
 
 | 失败项 | 处理 |
@@ -40,6 +43,7 @@ java -cp "$D8_JAR" com.android.tools.r8.D8 --release --min-api 19 --lib "$ANDROI
 | `frame_on_measure` / `setResizeMode` / `setAspectRatio` 缺失 | 方法改名或换版本：用 `apktool d` 看新 smali，调整注入签名 |
 | `frame_int_field` 缺失 | 布局算法重构：确认 `resizeMode` 还存不存在，必要时改 Guard 的探测/改值方式 |
 | 证书哈希替换数为 0 | 正版校验改写法：在 smali 里重新找证书常量（搜 64 位 hex），更新 `UPSTREAM_CERT` |
+| `feed_retry_patched` 为 0 | 找不到「推荐流播放准备失败」所在的 `T0/A0.smali`：重新定位首页加载协程的失败分支，更新 `FEED_RETRY_ANCHOR/FEED_RETRY_BLOCK`；同时 `v5_z2_catches_rewired` 应为 9、`v5_p_rethrow_removed` 应为 1，否则说明 `model_batch` / `model_path` 所在类变了 |
 
 改完跑 `python3 tools/sync_upstream.py --write` 和一次完整构建，装到测试机看 `logcat -s HGTVFillFix`。
 

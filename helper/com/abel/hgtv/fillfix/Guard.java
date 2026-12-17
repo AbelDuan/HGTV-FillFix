@@ -1,6 +1,9 @@
 package com.abel.hgtv.fillfix;
 
 import android.content.res.Configuration;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 
@@ -28,6 +31,16 @@ public final class Guard {
     private static volatile Field floatField;
     private static volatile Method getter;
     private static volatile boolean probed;
+
+    // 首页推荐自动重试：官方接口偶发 20s 超时 / v5 空响应时，恢复分类会直接
+    // 判死并显示「加载失败，点此重试」。这里在同一条恢复路径（S0.m）上自动
+    // 重试，限流/抖动窗口过去后即可继续播放。
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static final long RETRY_WINDOW_MS = 45000L;
+    private static final int MAX_RETRIES = 4;
+    private static int retryIndex = Integer.MIN_VALUE;
+    private static long retryWindowStart = 0L;
+    private static int retryCount = 0;
 
     private Guard() {
     }
@@ -173,5 +186,81 @@ public final class Guard {
         }
         return view.getResources().getDisplayMetrics().widthPixels
                 > view.getResources().getDisplayMetrics().heightPixels;
+    }
+
+    /** 首页条目加载失败时决定是否自动重试（按条目索引、45s 窗口计数，最多 4 次）。 */
+    public static boolean allowFeedRetry(int index) {
+        synchronized (Guard.class) {
+            long now = SystemClock.elapsedRealtime();
+            if (index != retryIndex || now - retryWindowStart > RETRY_WINDOW_MS) {
+                retryIndex = index;
+                retryWindowStart = now;
+                retryCount = 0;
+            }
+            if (retryCount >= MAX_RETRIES) {
+                return false;
+            }
+            retryCount++;
+            return true;
+        }
+    }
+
+    /**
+     * 延迟后重新走一遍当前条目的加载（与「点此重试」同一入口 S0.m(JIZ)）。
+     * 延迟逐次递增：1.5s / 3.5s / 7s / 12s。
+     */
+    public static void scheduleFeedRetry(final Object feed, final long token, final int index) {
+        int attempt;
+        synchronized (Guard.class) {
+            attempt = retryCount;
+        }
+        long delayMs = attempt <= 1 ? 1500L : attempt == 2 ? 3500L : attempt == 3 ? 7000L : 12000L;
+        try {
+            MAIN.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Method m = feed.getClass().getMethod("m", long.class, int.class, boolean.class);
+                        m.setAccessible(true);
+                        m.invoke(feed, Long.valueOf(token), Integer.valueOf(index), Boolean.FALSE);
+                        Log.i(TAG, "feed retry dispatch index=" + index);
+                    } catch (Throwable t) {
+                        Log.e(TAG, "feed retry invoke failed", t);
+                    }
+                }
+            }, delayMs);
+            Log.i(TAG, "feed retry scheduled index=" + index + " attempt=" + attempt + " delay=" + delayMs);
+        } catch (Throwable t) {
+            Log.e(TAG, "feed retry schedule failed", t);
+        }
+    }
+
+    /** 记录首页条目加载失败的异常链，便于排查上游接口问题。 */
+    public static void logFeedError(Throwable t) {
+        if (t == null) {
+            return;
+        }
+        try {
+            StringBuilder sb = new StringBuilder();
+            Throwable cur = t;
+            for (int i = 0; cur != null && i < 4; i++) {
+                if (i > 0) {
+                    sb.append(" <- ");
+                }
+                sb.append(cur.getClass().getSimpleName()).append(": ").append(String.valueOf(cur.getMessage()));
+                Throwable next = cur.getCause();
+                if (next == cur) {
+                    break;
+                }
+                cur = next;
+            }
+            Log.w(TAG, "feed load failed: " + sb);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** 首页解析阶段标记（诊断用，不影响流程）。 */
+    public static void feedStageNote(String stage) {
+        Log.i(TAG, "feed stage: " + stage);
     }
 }
