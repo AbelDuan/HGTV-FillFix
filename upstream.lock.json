@@ -1,18 +1,18 @@
 {
   "schema": 1,
   "upstream": {
-    "tag": "1.4.1.9",
-    "versionName": "1.4.1.9",
-    "versionCode": 114,
+    "tag": "1.4.2",
+    "versionName": "1.4.2",
+    "versionCode": 115,
     "apk": {
-      "name": "HGTV_1.4.1.9.apk",
-      "size": 4017323,
-      "sha256": "841a7e8363bff77d96ab4cdc2b77c7b78716a725368ad3fa7acffef488dc5968"
+      "name": "HGTV_1.4.2.apk",
+      "size": 4018872,
+      "sha256": "4c1e68a440211bca90877385e0be886790778eef79fccfe84eddee0fd21ef3c3"
     },
-    "checkedAt": "2026-12-16T14:15:58+00:00"
+    "checkedAt": "2026-12-17T09:42:22+00:00"
   },
   "hooks": {
-    "classesDexSha256": "22f5cd4b3f1f10339c8a90935c20c6c2d5bcec98489dbf31310fd92d7b85f44b",
+    "classesDexSha256": "f7ca6021b1e6d0f14ead6d63d908b3fe3b5daa4de6355c62254aad6b02b4a943",
     "frame": {
       "found": true,
       "methods": [
@@ -84,6 +84,12 @@
       "tag": "1.4.1.9",
       "versionName": "1.4.1.9",
       "checkedAt": "2026-12-14T10:47:23+00:00",
+      "compatible": true
+    },
+    {
+      "tag": "1.4.2",
+      "versionName": "1.4.2",
+      "checkedAt": "2026-12-17T09:42:22+00:00",
       "compatible": true
     }
   ]
