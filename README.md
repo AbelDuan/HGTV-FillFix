@@ -16,7 +16,8 @@ HGTV 只发布 APK，没有公开源码，想做成「装一个 App 就生效」
 
 - 版本号保持上游原样（`versionName` / `versionCode` 不改），所以应用内「检查更新」仍会把上游新版本当成更新；
 - 内置的正版校验是**写死的证书 SHA-256**（`27da9072…`），补丁包用自己的签名，所以流水线会把这一处常量换成补丁包证书哈希——否则启动就弹「非正版应用」；
-- 补丁只动两处：给 ExoPlayer 的 `AspectRatioFrameLayout` 插一个方向守卫，以及替换上面那一个字符串。
+- 补丁改三处：给 ExoPlayer 的 `AspectRatioFrameLayout` 插一个方向守卫、替换上面那一个字符串，
+  以及让竖屏播放页左上角的返回按钮跟随控制条显隐。
 
 签名用固定的 fork 密钥（`hgtv-fork.jks`），以后每个版本都能覆盖安装，数据不丢。
 
@@ -33,6 +34,17 @@ HGTV 只发布 APK，没有公开源码，想做成「装一个 App 就生效」
 
 `Guard` 是新增的小类（`com.abel.hgtv.fillfix.Guard`），运行时探测被 R8 改名的私有字段（本版 `d` / `c`），不依赖固定字段名。细节见 [docs/HOOKS.md](docs/HOOKS.md)。
 
+### 播放页返回按钮显隐（1.4.2.9 修复）
+
+1.4.2.2 起播放页左上角新增了返回按钮，竖屏时放在 `PhonePlayerActivity.portraitTop` 里。
+刷新标题 / 网速等信息的逻辑用同一个 `v3`（信息行是否该显示）决定 `portraitTop` 的可见性；
+开启「剧名 / 剧集 / 网速 / 时间」任一显示项后，`v3` 在控制条隐藏时仍可能为 true，
+导致视频画面隐藏信息后左上角返回按钮还留在屏幕上。
+
+补丁只改 `portraitTop` 的显隐条件，让它直接跟随 `j0`（控制条是否可见）；
+信息文字自身的逻辑不动。构建报告 `patch-report.json` 的
+`back_hidden_with_chrome_patched` 应为 1。
+
 ### 首页推荐加载
 
 1.4.2 曾出现首页推荐「加载失败，点此重试」：直连模型返回空响应时没有回落批量接口。
@@ -43,7 +55,7 @@ HGTV 只发布 APK，没有公开源码，想做成「装一个 App 就生效」
 ## 安装
 
 ```sh
-adb install -r HGTV_1.4.2.2-fork.apk
+adb install -r HGTV_1.4.2.9-fork.apk
 # 或手机上直接点开安装
 ```
 
@@ -65,7 +77,8 @@ bash scripts/build.sh              # 自动下载最新官方 APK → dist/HGTV_
 bash scripts/build.sh path/to.apk  # 用指定官方 APK
 ```
 
-流程（`tools/patch_apk.py`）：apktool 反编译 → 注入 `Guard.smali` → 两处 invoke → 替换证书哈希 → 回编译 → zipalign → apksigner 签名 → 校验版本号未变、签名是 fork 证书。
+流程（`tools/patch_apk.py`）：apktool 反编译 → 注入 `Guard.smali` → 两处 invoke → 替换证书哈希 →
+修正播放页返回按钮显隐 → 回编译 → zipalign → apksigner 签名 → 校验版本号未变、签名是 fork 证书。
 
 ## 上游更新后怎么合
 
@@ -78,7 +91,7 @@ bash scripts/build.sh                    # 直接出对应新版本的补丁包
 - 上游换了 ExoPlayer / 改了布局算法：`sync` 退出 1，`checks` 里指出失效项（类/方法/字段），按 [MAINTAINING.md](MAINTAINING.md) 调整 `tools/guard-smali` 与注入点后重跑。
 - GitHub Actions 每天跑一次 `upstream-sync`，把兼容性结果提交到 `upstream.lock.json`。
 
-当前已验证：**1.4.2.2（versionCode 117）**；补丁包签名证书 SHA-256 `fc81a3cc…08be`。
+当前已验证：**1.4.2.9（versionCode 124）**；补丁包签名证书 SHA-256 `fc81a3cc…08be`。
 
 ## 目录
 

@@ -43,9 +43,10 @@ Guard.java 里若以后新增匿名类，生成后要连同 `Guard$1.smali` 一�
 | `frame_on_measure` / `setResizeMode` / `setAspectRatio` 缺失 | 方法改名或换版本：用 `apktool d` 看新 smali，调整注入签名 |
 | `frame_int_field` 缺失 | 布局算法重构：确认 `resizeMode` 还存不存在，必要时改 Guard 的探测/改值方式 |
 | 证书哈希替换数为 0 | 正版校验改写法：在 smali 里重新找证书常量（搜 64 位 hex），更新 `UPSTREAM_CERT` |
+| `back_hidden_with_chrome_patched` 缺失 | 找不到播放页 `portraitTop` 的显隐分支：重新定位同时包含 `PhonePlayerActivity.t()`、`j0` 和 `"infoRow"` 的 `A0`，更新 `patch_player_back_button` 的定位条件 |
 
 注：1.4.2.2 起首页空响应由上游修复，本仓库不再对 `V5SignatureFailedException`、`T0/A0` 或 `model_path` 做补丁，
-构建报告只应出现 `cert_literals_replaced`。
+构建报告只应出现 `cert_literals_replaced`、`back_hidden_with_chrome_patched` 和对应文件。
 
 改完跑 `python3 tools/sync_upstream.py --write` 和一次完整构建，装到测试机看 `logcat -s HGTVFillFix`。
 

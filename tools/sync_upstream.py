@@ -174,7 +174,11 @@ def main() -> int:
                 "name": "HGTV-FillFix",
                 "cert_sha256": "fc81a3cc3edce3fc335840df92e832f9ba3c9be8758b00e38380b386be6508be",
                 "keystore_alias": "hgtvfork",
-                "changes": ["AspectRatioFrameLayout 方向守卫", "正版证书哈希替换为补丁包证书"],
+                "changes": [
+                    "AspectRatioFrameLayout 方向守卫",
+                    "正版证书哈希替换为补丁包证书",
+                    "播放页返回按钮随控制条显隐",
+                ],
             },
             "history": old.get("history", []),
         }

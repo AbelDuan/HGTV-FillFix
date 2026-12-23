@@ -93,9 +93,78 @@ def patch_smali(decoded: str, guard_smali: str, fork_cert: str) -> dict:
     if replaced == 0:
         raise SystemExit("没有找到正版证书哈希，无法让补丁包通过自身校验")
 
+    back_stats = patch_player_back_button(decoded)
     return {
         "cert_literals_replaced": replaced,
+        **back_stats,
     }
+
+
+def patch_player_back_button(decoded: str) -> dict:
+    """让竖屏播放页左上角的返回按钮跟随控制条显隐。
+
+    1.4.2.2 起播放页左上角新增返回按钮，放在 PhonePlayerActivity.portraitTop 里。
+    刷新标题/网速等信息的 A0 方法用同一个 `v3`（信息是否有内容且允许显示）决定
+    portraitTop 的可见性；只要开了「剧名 / 剧集 / 网速 / 时间」任一项，v3 在
+    控制条隐藏后仍为 true，返回按钮就一直留在画面上。
+
+    这里只改 portraitTop 的显隐条件，让它紧跟 `j0`（控制条是否可见）；
+    信息文字自身的逻辑不动。
+    """
+    methods = []
+    for root, _dirs, files in os.walk(os.path.join(decoded, "smali")):
+        for name in files:
+            if not name.endswith(".smali"):
+                continue
+            path = os.path.join(root, name)
+            body = read_text(path)
+            if "PhonePlayerActivity;->t()Landroid/widget/LinearLayout;" not in body:
+                continue
+            for m in re.finditer(r"^\.method[^\n]*\n.*?^\.end method", body, re.MULTILINE | re.DOTALL):
+                method = m.group(0)
+                if (
+                    "PhonePlayerActivity;->t()Landroid/widget/LinearLayout;" in method
+                    and "PhonePlayerActivity;->j0:Z" in method
+                    and '"infoRow"' in method
+                ):
+                    methods.append((path, body, m.start(), m.end(), method))
+
+    if len(methods) != 1:
+        raise SystemExit(f"播放器返回按钮显隐钩子不唯一或缺失：找到 {len(methods)} 个")
+    path, body, start, end, method = methods[0]
+
+    pattern = re.compile(
+        r"(?P<prefix>"
+        r"invoke-virtual \{p0\}, Lcom/hgtv/star/phone/PhonePlayerActivity;->t\(\)Landroid/widget/LinearLayout;\n"
+        r"(?:(?:[ \t]*\.line[^\n]*\n|[ \t]*\n)*)"
+        r"[ \t]*move-result-object (?P<obj>v\d+)\n"
+        r"(?:(?:[ \t]*\.line[^\n]*\n|[ \t]*\n)*)"
+        r")"
+        r"(?P<branch>[ \t]*if-eqz (?P<test>v\d+), :(?P<label>\w+)\n)"
+    )
+    matches = list(pattern.finditer(method))
+    if len(matches) != 1:
+        raise SystemExit(f"portraitTop 显隐分支不唯一或缺失：找到 {len(matches)} 处")
+    m = matches[0]
+
+    after = method[m.end():]
+    vis_match = re.search(r"[ \t]*const/4 (?P<vis>v\d+), 0x0\n", after)
+    if not vis_match:
+        raise SystemExit("找不到 portraitTop 可见分支的寄存器")
+    vis = vis_match.group("vis")
+    if vis == m.group("test"):
+        raise SystemExit("portraitTop 分支寄存器与测试寄存器相同，拒绝改写")
+
+    injected = (
+        f"    iget-boolean {vis}, p0, Lcom/hgtv/star/phone/PhonePlayerActivity;->j0:Z\n"
+        f"\n"
+    )
+    branch = m.group("branch").replace(m.group("test"), vis, 1)
+    new_method = method[:m.start()] + m.group("prefix") + injected + branch + method[m.end():]
+    new_body = body[:start] + new_method + body[end:]
+    write_text(path, new_body)
+    return {"back_hidden_with_chrome_patched": 1,
+            "back_hidden_file": os.path.relpath(path, decoded)}
 
 
 def apk_info(aapt2: str, apk: str) -> dict:

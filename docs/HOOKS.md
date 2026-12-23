@@ -61,3 +61,15 @@ R8 会改私有字段名（1.4.1.8 里 `resizeMode` 叫 `d`，`aspectRatio` 叫 
 上游 1.4.2.2 已修复「直连模型返回空响应时未回落批量接口」：实现里把直连空响应的
 `empty; fallback single` 改成 `empty; fallback batch`，改用 `model_batch` 接口取流。
 本仓库不再修改 `V5SignatureFailedException` 的异常表，也不在 `T0/A0` 的失败分支注入自动重试。
+
+## 播放页返回按钮（1.4.2.9 修复）
+
+竖屏播放页的左上角返回按钮位于 `PhonePlayerActivity.portraitTop`（字段 `C`）。
+刷新信息的 `A0` 方法在算出 `v3`（标题 / 剧集 / 时钟 / 网速信息是否显示）后，用它同时控制
+信息行 `K`、`portraitTop`（`t()`）和 `N` 的可见性。开启任一显示项时，控制条隐藏后
+`v3` 仍保持 true，导致 `portraitTop` 中的返回按钮继续显示。
+
+补丁只在 `t()` 的 `setVisibility` 分支前插入
+`iget-boolean v2, p0, PhonePlayerActivity;->j0:Z`，并把分支条件改为测试 `v2`，
+让 `portraitTop` 与控制条 `j0` 同步显隐。注入报告字段：
+`back_hidden_with_chrome_patched`。
