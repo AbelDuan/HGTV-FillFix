@@ -34,7 +34,7 @@ HGTV 只发布 APK，没有公开源码，想做成「装一个 App 就生效」
 
 `Guard` 是新增的小类（`com.abel.hgtv.fillfix.Guard`），运行时探测被 R8 改名的私有字段（本版 `d` / `c`），不依赖固定字段名。细节见 [docs/HOOKS.md](docs/HOOKS.md)。
 
-### 播放页返回按钮显隐（1.4.2.9 修复）
+### 播放页返回按钮显隐（1.4.2.9 起修复）
 
 1.4.2.2 起播放页左上角新增了返回按钮，竖屏时放在 `PhonePlayerActivity.portraitTop` 里。
 刷新标题 / 网速等信息的逻辑用同一个 `v3`（信息行是否该显示）决定 `portraitTop` 的可见性；
@@ -55,7 +55,7 @@ HGTV 只发布 APK，没有公开源码，想做成「装一个 App 就生效」
 ## 安装
 
 ```sh
-adb install -r HGTV_1.4.2.9-fork.apk
+adb install -r HGTV_1.4.3-fork.apk
 # 或手机上直接点开安装
 ```
 
@@ -91,7 +91,7 @@ bash scripts/build.sh                    # 直接出对应新版本的补丁包
 - 上游换了 ExoPlayer / 改了布局算法：`sync` 退出 1，`checks` 里指出失效项（类/方法/字段），按 [MAINTAINING.md](MAINTAINING.md) 调整 `tools/guard-smali` 与注入点后重跑。
 - GitHub Actions 每天跑一次 `upstream-sync`，把兼容性结果提交到 `upstream.lock.json`。
 
-当前已验证：**1.4.2.9（versionCode 124）**；补丁包签名证书 SHA-256 `fc81a3cc…08be`。
+当前已验证：**1.4.3（versionCode 125）**；补丁包签名证书 SHA-256 `fc81a3cc…08be`。
 
 ## 目录
 

@@ -62,7 +62,7 @@ R8 会改私有字段名（1.4.1.8 里 `resizeMode` 叫 `d`，`aspectRatio` 叫 
 `empty; fallback single` 改成 `empty; fallback batch`，改用 `model_batch` 接口取流。
 本仓库不再修改 `V5SignatureFailedException` 的异常表，也不在 `T0/A0` 的失败分支注入自动重试。
 
-## 播放页返回按钮（1.4.2.9 修复）
+## 播放页返回按钮（1.4.2.9 起修复）
 
 竖屏播放页的左上角返回按钮位于 `PhonePlayerActivity.portraitTop`（字段 `C`）。
 刷新信息的 `A0` 方法在算出 `v3`（标题 / 剧集 / 时钟 / 网速信息是否显示）后，用它同时控制
