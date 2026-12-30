@@ -94,9 +94,15 @@ def patch_smali(decoded: str, guard_smali: str, fork_cert: str) -> dict:
         raise SystemExit("没有找到正版证书哈希，无法让补丁包通过自身校验")
 
     back_stats = patch_player_back_button(decoded)
+    chrome_stats = patch_player_chrome(decoded)
+    page_stats = patch_non_player_chrome(decoded)
+    resume_stats = patch_resume_setting(decoded)
     return {
         "cert_literals_replaced": replaced,
         **back_stats,
+        **chrome_stats,
+        **page_stats,
+        **resume_stats,
     }
 
 
@@ -165,6 +171,185 @@ def patch_player_back_button(decoded: str) -> dict:
     write_text(path, new_body)
     return {"back_hidden_with_chrome_patched": 1,
             "back_hidden_file": os.path.relpath(path, decoded)}
+
+
+def _insert_before_last_return(method: str, injected: str, label: str) -> str:
+    at = method.rfind("    return-void")
+    if at < 0:
+        raise SystemExit(f"{label} 找不到最后的 return-void")
+    return method[:at] + injected + method[at:]
+
+
+def _replace_method_body(body: str, name: str, signature: str, replacement: str) -> str:
+    start, end, _old = _method_span(body, name, signature)
+    return body[:start] + replacement + body[end:]
+
+
+def patch_non_player_chrome(decoded: str) -> dict:
+    """主页/详情/搜索/设置等非播放页显示状态栏，播放页逻辑保持独立。"""
+    guard = "Lcom/abel/hgtv/fillfix/Guard;"
+    base_path = os.path.join(decoded, "smali", "T0", "M.smali")
+    body = read_text(base_path)
+    start, end, method = _method_span(body, "onResume", "()V")
+    call = f"    invoke-static {{p0}}, {guard}->onActivityResumed(Landroid/app/Activity;)V\n"
+    if call not in method:
+        method = _insert_before_last_return(method, call, "T0/M.onResume")
+        body = body[:start] + method + body[end:]
+        write_text(base_path, body)
+
+    t0_path = os.path.join(decoded, "smali", "X0", "t0.smali")
+    body = read_text(t0_path)
+    replacement = (
+        ".method public static final a(LT0/M;)V\n"
+        "    .locals 0\n\n"
+        f"    invoke-static {{p0}}, {guard}->onNonPlayerPage(Landroid/app/Activity;)V\n\n"
+        "    return-void\n"
+        ".end method"
+    )
+    body = _replace_method_body(body, "a", "(LT0/M;)V", replacement)
+    write_text(t0_path, body)
+
+    main_path = os.path.join(decoded, "smali", "com", "hgtv", "star", "phone",
+                             "PhoneMainActivity.smali")
+    body = read_text(main_path)
+    start, end, method = _method_span(body, "e", "(ZZZ)V")
+    call = f"    invoke-static {{p0}}, {guard}->onNonPlayerPage(Landroid/app/Activity;)V\n"
+    if call not in method:
+        method = _insert_before_last_return(method, call, "PhoneMainActivity.e")
+        body = body[:start] + method + body[end:]
+        write_text(main_path, body)
+
+    # 标签页切换时先刷新旧页面再换新页面，因此切换完成后再同步一次状态栏。
+    start, end, method = _method_span(body, "l", "(I)V")
+    if call not in method:
+        method = _insert_before_last_return(method, call, "PhoneMainActivity.l")
+        body = body[:start] + method + body[end:]
+        write_text(main_path, body)
+
+    return {"non_player_status_bar_patched": 1}
+
+
+def patch_resume_setting(decoded: str) -> dict:
+    """主页冷启动自动续播；设置页追加默认开启的开关。"""
+    guard = "Lcom/abel/hgtv/fillfix/Guard;"
+    main_path = os.path.join(decoded, "smali", "com", "hgtv", "star", "phone",
+                             "PhoneMainActivity.smali")
+    body = read_text(main_path)
+    start, end, method = _method_span(body, "onCreate", "(Landroid/os/Bundle;)V")
+    call = f"    invoke-static {{v3}}, {guard}->maybeAutoResume(Landroid/app/Activity;)V\n"
+    if call not in method:
+        method = _insert_before_last_return(method, call, "PhoneMainActivity.onCreate")
+        body = body[:start] + method + body[end:]
+        write_text(main_path, body)
+
+    settings_path = os.path.join(decoded, "smali", "com", "hgtv", "star", "phone",
+                                 "PhoneSettingsActivity.smali")
+    body = read_text(settings_path)
+    start, end, method = _method_span(body, "k", "(Z)V")
+    call = f"    invoke-static {{v1}}, {guard}->installResumeSetting(Landroid/app/Activity;)V\n"
+    if call not in method:
+        method = _insert_before_last_return(method, call, "PhoneSettingsActivity.k")
+        body = body[:start] + method + body[end:]
+        write_text(settings_path, body)
+    return {"resume_setting_patched": 1}
+
+
+def _method_span(body: str, name: str, signature: str):
+    """返回指定 smali 方法在文件中的 (start, end, text)。"""
+    pat = re.compile(r"^\.method[^\n]* " + re.escape(name) + re.escape(signature) + r"\n.*?^\.end method", re.MULTILINE | re.DOTALL)
+    matches = list(pat.finditer(body))
+    if len(matches) != 1:
+        raise SystemExit(f"smali 方法定位不唯一：{name}{signature}，找到 {len(matches)} 个")
+    m = matches[0]
+    return m.start(), m.end(), m.group(0)
+
+
+def patch_player_chrome(decoded: str) -> dict:
+    """播放器状态栏、摄像头避让和底部弹幕行数按钮修复。
+
+    1) C(...) 原来无条件隐藏状态/导航栏。改为基础标志去掉 FULLSCREEN，
+       并在 C / b 末尾调用 Guard.onPlayerChromeChanged：
+       - 竖屏（非沉浸）始终显示状态栏；
+       - 横屏且控制条隐藏后才隐藏状态栏；
+       - 状态栏与摄像头缺口只平移控件，不改变根布局/视频尺寸。
+    2) 横屏底部「弹幕 N行」按钮由固定 40dp 宽改成自适应宽度，
+       避免「行」被挤到第二行并截断。
+    """
+    method_file = None
+    for root, _dirs, files in os.walk(os.path.join(decoded, "smali")):
+        for name in files:
+            if not name.endswith(".smali"):
+                continue
+            path = os.path.join(root, name)
+            body = read_text(path)
+            if ("PhonePlayerActivity;)V" in body
+                    and '"infoRow"' in body
+                    and "PhonePlayerActivity;->j0:Z" in body):
+                method_file = path
+                break
+        if method_file:
+            break
+    if not method_file:
+        raise SystemExit("找不到播放页控制方法 T0/L1")
+
+    body = read_text(method_file)
+    start, end, method = _method_span(body, "C", "(Lcom/hgtv/star/phone/PhonePlayerActivity;)V")
+    if "addFlags(I)V" in method and "0x500" in method:
+        method = method.replace("const/16 v3, 0x500", "const/16 v3, 0x100", 1)
+        method = method.replace("const/16 v4, 0x1706", "const/16 v4, 0x1702", 1)
+    layout_call = "    invoke-virtual {v0}, Landroid/view/View;->requestLayout()V\n"
+    guard_call = ("    invoke-static {p0}, Lcom/abel/hgtv/fillfix/Guard;->"
+                  "onPlayerChromeChanged(Landroid/app/Activity;)V\n")
+    if guard_call not in method:
+        if method.count(layout_call) != 1:
+            raise SystemExit("播放页状态栏初始化点不唯一")
+        method = method.replace(layout_call, layout_call + "\n" + guard_call, 1)
+    else:
+        raise SystemExit("播放页状态栏初始化点已存在，拒绝重复注入")
+    body = body[:start] + method + body[end:]
+
+    start, end, method = _method_span(body, "b", "(Lcom/hgtv/star/phone/PhonePlayerActivity;)V")
+    if guard_call not in method:
+        tail = "    return-void\n.end method"
+        if not method.endswith(tail):
+            raise SystemExit("播放页控件刷新方法结尾不匹配")
+        method = method[:-len(tail)] + guard_call + tail
+    else:
+        raise SystemExit("播放页控件刷新钩子已存在，拒绝重复注入")
+    body = body[:start] + method + body[end:]
+    write_text(method_file, body)
+
+    # 横屏底部弹幕按钮：固定 40dp 宽会让「弹幕 5行」换行并把「行」截掉。
+    chip_patched = 0
+    for root, _dirs, files in os.walk(os.path.join(decoded, "smali")):
+        for name in files:
+            if not name.endswith(".smali"):
+                continue
+            path = os.path.join(root, name)
+            body = read_text(path)
+            if "0x7f0c02c2" not in body or "LT0/L1;->q(Landroid/app/Activity;I)" not in body:
+                continue
+            pattern = re.compile(
+                r"(?P<move>    move-result-object v14\n)"
+                r"(?P<gap>(?:(?:[ \t]*\.line[^\n]*\n|[ \t]*\n)*))"
+                r"(?P<add>    invoke-virtual \{v2, v6, v14\}, Landroid/view/ViewGroup;->addView\(Landroid/view/View;Landroid/view/ViewGroup\$LayoutParams;\)V\n)"
+            )
+            matches = list(pattern.finditer(body))
+            if len(matches) != 1:
+                continue
+            m = matches[0]
+            if "LT0/L1;->q(Landroid/app/Activity;I)" not in body[max(0, m.start() - 500):m.start()]:
+                continue
+            body = body[:m.end("move")] + (
+                "    const/4 v15, -0x2\n"
+                "    iput v15, v14, Landroid/widget/LinearLayout$LayoutParams;->width:I\n"
+            ) + body[m.end("move"):]
+            write_text(path, body)
+            chip_patched += 1
+    if chip_patched != 1:
+        raise SystemExit(f"弹幕行数按钮宽度修复点不唯一：{chip_patched}")
+
+    return {"chrome_ui_patched": 1, "danmaku_chip_width_patched": chip_patched}
 
 
 def apk_info(aapt2: str, apk: str) -> dict:

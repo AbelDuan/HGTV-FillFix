@@ -45,6 +45,16 @@ HGTV 只发布 APK，没有公开源码，想做成「装一个 App 就生效」
 信息文字自身的逻辑不动。构建报告 `patch-report.json` 的
 `back_hidden_with_chrome_patched` 应为 1。
 
+### 1.4.3.1 界面适配
+
+- 非沉浸播放时显示状态栏；播放器控件隐藏且进入沉浸态后状态栏随导航栏一起隐藏。状态栏背景透明，内容可铺到系统栏下方，图标颜色不做固定深色底。
+- 竖屏/横屏下只平移控制条和信息行，不改视频测量，因此显示/隐藏控件不会让视频上下跳动；顶部控件避让摄像头缺口。
+- 首页推荐视频流与播放器一致：状态栏透明覆盖视频，视频背景铺满；顶部「推荐/漫剧/AI剧/真人」标签栏单独下移避让系统栏。切到「我的/历史」等普通页面时恢复正常整页避让。
+- 底部弹幕行数按钮改为单行自适应宽度，修复 `弹幕 5 行` 被截断换行。
+- 设置 → 播放交互 末尾新增「启动时继续上次播放」，默认开启；关闭后冷启动只进主页，不再自动跳回上次剧集。
+
+构建报告中的 `chrome_ui_patched`、`danmaku_chip_width_patched`、`non_player_status_bar_patched`、`resume_setting_patched` 应均为 1。
+
 ### 首页推荐加载
 
 1.4.2 曾出现首页推荐「加载失败，点此重试」：直连模型返回空响应时没有回落批量接口。
@@ -91,7 +101,7 @@ bash scripts/build.sh                    # 直接出对应新版本的补丁包
 - 上游换了 ExoPlayer / 改了布局算法：`sync` 退出 1，`checks` 里指出失效项（类/方法/字段），按 [MAINTAINING.md](MAINTAINING.md) 调整 `tools/guard-smali` 与注入点后重跑。
 - GitHub Actions 每天跑一次 `upstream-sync`，把兼容性结果提交到 `upstream.lock.json`。
 
-当前已验证：**1.4.3（versionCode 125）**；补丁包签名证书 SHA-256 `fc81a3cc…08be`。
+当前已验证：**1.4.3.1（versionCode 126）**；补丁包签名证书 SHA-256 `fc81a3cc…08be`。
 
 ## 目录
 
