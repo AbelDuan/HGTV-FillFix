@@ -208,7 +208,11 @@ public final class Guard {
             int[] insets = readSystemBarInsets(activity);
             int[] cutout = readCutoutInsets(activity);
             int left = Math.max(insets[0], cutout[0]);
-            int topInset = Math.max(insets[1], cutout[1]);
+            // 竖屏时页面的 X0.j0 顶栏 / 详情 / 搜索页已经按 status_bar_height 自己留出顶部，
+            // 再给根视图加一次就成了双倍顶边距；只有横屏（j0 的 top padding 为 0）才需要这里补。
+            boolean landscape = activity.getResources().getConfiguration().orientation
+                    == Configuration.ORIENTATION_LANDSCAPE;
+            int topInset = landscape ? Math.max(insets[1], cutout[1]) : 0;
             int top = topInset;
             int right = Math.max(insets[2], cutout[2]);
             int bottom = cutout[3];
@@ -229,7 +233,7 @@ public final class Guard {
                 top = 0;
                 View topBar = viewField(homePage, "l");
                 if (topBar != null) {
-                    topBar.setTranslationY(topInset);
+                    topBar.setTranslationY(Math.max(0, topInset - topBar.getPaddingTop()));
                 }
             }
 
