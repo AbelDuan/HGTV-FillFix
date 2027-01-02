@@ -97,12 +97,16 @@ def patch_smali(decoded: str, guard_smali: str, fork_cert: str) -> dict:
     chrome_stats = patch_player_chrome(decoded)
     page_stats = patch_non_player_chrome(decoded)
     resume_stats = patch_resume_setting(decoded)
+    speed_stats = patch_network_speed_throttle(decoded)
+    speed_loop_stats = patch_speed_refresh_while_visible(decoded)
     return {
         "cert_literals_replaced": replaced,
         **back_stats,
         **chrome_stats,
         **page_stats,
         **resume_stats,
+        **speed_stats,
+        **speed_loop_stats,
     }
 
 
@@ -254,6 +258,92 @@ def patch_resume_setting(decoded: str) -> dict:
     return {"resume_setting_patched": 1}
 
 
+def patch_network_speed_throttle(decoded: str) -> dict:
+    """让界面显示的网络速度最多每 2 秒重新采样一次。
+
+    后台已有 2 秒节流，但顶部信息刷新会把 a() 当普通读取反复调用；
+    这里在展示入口也校验上次采样时间，避免控件显示期间网速文字频繁跳动。
+    """
+    path = os.path.join(decoded, "smali", "d1", "c.smali")
+    body = read_text(path)
+    marker = "speedThrottle2000"
+    if marker in body:
+        return {"speed_throttle_patched": 1}
+
+    start, end, method = _method_span(body, "a", "()Ljava/lang/String;")
+    if ".locals 2\n" not in method:
+        raise SystemExit("网速展示方法寄存器数不匹配")
+
+    preview = (
+        "    # speedThrottle2000: 展示文本最多每 2 秒重采样一次\n"
+        "    sget-object v0, Ld1/c;->b:Ljava/lang/String;\n"
+        "    invoke-static {v0}, LT1/p;->E(Ljava/lang/CharSequence;)Z\n"
+        "    move-result v1\n"
+        "    if-nez v1, :speed_sample\n"
+        "    sget-wide v0, Ld1/c;->e:J\n"
+        "    const-wide/16 v2, 0x0\n"
+        "    cmp-long v2, v0, v2\n"
+        "    if-gtz v2, :speed_sample\n"
+        "    invoke-static {}, Landroid/os/SystemClock;->elapsedRealtime()J\n"
+        "    move-result-wide v2\n"
+        "    sub-long/2addr v2, v0\n"
+        "    const-wide/16 v0, 0x7d0\n"
+        "    cmp-long v0, v2, v0\n"
+        "    if-gez v0, :speed_cache\n"
+        "\n"
+        ":speed_sample\n"
+    )
+    method = method.replace(".locals 2\n", ".locals 4\n" + preview, 1)
+    method = method.replace(
+        ".end method",
+        ":speed_cache\n"
+        "    sget-object v0, Ld1/c;->b:Ljava/lang/String;\n"
+        "    return-object v0\n"
+        ".end method",
+        1,
+    )
+    write_text(path, body[:start] + method + body[end:])
+    return {"speed_throttle_patched": 1}
+
+
+def patch_speed_refresh_while_visible(decoded: str) -> dict:
+    """控件显示时，顶部信息栏和网速一起按两秒刷新。
+
+    原逻辑只有开启时间或网速开关才调用 A0；四项全关时虽然也显示信息，
+    却没有周期刷新。这里改成只要播放控件可见就调用 A0，由 Guard 节流到两秒。
+    """
+    path = os.path.join(decoded, "smali", "T0", "U.smali")
+    body = read_text(path)
+    marker = "speedRefreshVisible"
+    if marker in body:
+        return {"speed_refresh_visible_patched": 1}
+
+    start, end, method = _method_span(body, "u1", "(Lcom/hgtv/star/phone/PhonePlayerActivity;JJ)V")
+    pattern = re.compile(
+        r"    iget-object v0, p0, Lcom/hgtv/star/phone/PhonePlayerActivity;->V:Lc1/F;\n"
+        r".*?\n    :cond_3\n    return-void",
+        re.DOTALL,
+    )
+    if not pattern.search(method):
+        raise SystemExit("找不到控件显示时的信息栏周期刷新块")
+
+    replacement = (
+        "    # speedRefreshVisible: 控件可见时每两秒刷新顶部信息栏和网速\n"
+        "    iget-boolean v0, p0, Lcom/hgtv/star/phone/PhonePlayerActivity;->j0:Z\n"
+        "    if-eqz v0, :cond_3\n"
+        "    invoke-static {p0}, Lcom/abel/hgtv/fillfix/Guard;->"
+        "shouldRefreshPlayerInfo(Landroid/app/Activity;)Z\n"
+        "    move-result v0\n"
+        "    if-eqz v0, :cond_3\n"
+        "    invoke-static {p0}, LT0/L1;->A0(Lcom/hgtv/star/phone/PhonePlayerActivity;)V\n"
+        "    :cond_3\n"
+        "    return-void"
+    )
+    method = pattern.sub(replacement, method, count=1)
+    write_text(path, body[:start] + method + body[end:])
+    return {"speed_refresh_visible_patched": 1}
+
+
 def _method_span(body: str, name: str, signature: str):
     """返回指定 smali 方法在文件中的 (start, end, text)。"""
     pat = re.compile(r"^\.method[^\n]* " + re.escape(name) + re.escape(signature) + r"\n.*?^\.end method", re.MULTILINE | re.DOTALL)
@@ -269,9 +359,9 @@ def patch_player_chrome(decoded: str) -> dict:
 
     1) C(...) 原来无条件隐藏状态/导航栏。改为基础标志去掉 FULLSCREEN，
        并在 C / b 末尾调用 Guard.onPlayerChromeChanged：
-       - 竖屏（非沉浸）始终显示状态栏；
-       - 横屏且控制条隐藏后才隐藏状态栏；
-       - 状态栏与摄像头缺口只平移控件，不改变根布局/视频尺寸。
+       - 播放页始终隐藏状态栏和导航栏；
+       - 顶部信息栏不再额外下移，避免首次打开和唤出控件后位置变化；
+       - 左右/底部只平移控件避让缺口，不改变根布局/视频尺寸。
     2) 横屏底部「弹幕 N行」按钮由固定 40dp 宽改成自适应宽度，
        避免「行」被挤到第二行并截断。
     """
@@ -382,6 +472,8 @@ def main() -> int:
     ap.add_argument("--zipalign", default=shutil.which("zipalign") or "zipalign")
     ap.add_argument("--apksigner", default=os.environ.get("APKSIGNER_JAR", "libs/apksigner.jar"))
     ap.add_argument("--java", default=os.environ.get("JAVA_HOME", "") + "/bin/java" if os.environ.get("JAVA_HOME") else "java")
+    ap.add_argument("--version-name-suffix", default="",
+                    help="只在 versionName 后加 fork 修订后缀，versionCode 保持上游不变")
     ap.add_argument("--report", default="")
     args = ap.parse_args()
 
@@ -419,6 +511,18 @@ def main() -> int:
     fork_cert = m.group(1).replace(":", "").lower()
 
     stats = patch_smali(decoded, os.path.abspath(args.guard_smali), fork_cert)
+    expected_name = before["versionName"] + args.version_name_suffix
+    if args.version_name_suffix:
+        conf = read_text(os.path.join(decoded, "apktool.yml"))
+        conf, count = re.subn(
+            r"(?m)^  versionName: .+$",
+            "  versionName: " + expected_name,
+            conf,
+            count=1,
+        )
+        if count != 1:
+            raise SystemExit("找不到 apktool.yml 的 versionName")
+        write_text(os.path.join(decoded, "apktool.yml"), conf)
 
     run([args.apktool, "b", "--aapt", args.aapt2, "-o", unsigned, decoded])
     run([args.zipalign, "-f", "-p", "4", unsigned, aligned])
@@ -431,8 +535,11 @@ def main() -> int:
          "--out", os.path.abspath(args.out), aligned])
 
     after = apk_info(args.aapt2, args.out)
-    if (after["versionCode"], after["versionName"]) != (before["versionCode"], before["versionName"]):
-        raise SystemExit(f"版本号被改变：{before} -> {after}")
+    if after["versionCode"] != before["versionCode"] or after["versionName"] != expected_name:
+        raise SystemExit(
+            f"版本号异常：期望 versionCode={before['versionCode']} versionName={expected_name}，"
+            f"实际 {after}"
+        )
 
     verify = subprocess.run([args.java, "-jar", args.apksigner, "verify", "--print-certs", args.out],
                             check=True, capture_output=True, text=True).stdout
@@ -449,7 +556,9 @@ def main() -> int:
         "package": after["package"],
         "versionName": after["versionName"],
         "versionCode": after["versionCode"],
-        "unmodified_version": True,
+        "upstream_versionName": before["versionName"],
+        "versionName_suffix": args.version_name_suffix,
+        "unmodified_version": after["versionName"] == before["versionName"],
         "upstream_cert": upstream_cert_in_apk,
         "fork_cert": fork_cert,
         "size": len(blob),

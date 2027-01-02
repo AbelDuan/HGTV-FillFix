@@ -8,6 +8,9 @@ import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Insets;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.DisplayCutout;
 import android.view.Gravity;
@@ -27,8 +30,11 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
+import java.util.List;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 /**
@@ -39,8 +45,9 @@ import org.json.JSONObject;
  *   onMeasure(int,int)  -> Guard.apply(view)
  *
  * 另在播放页刷新控件 / 设置窗口时调用 onPlayerChromeChanged：
- *   - 非沉浸状态显示状态栏，沉浸且控件全部隐藏时才隐藏；
- *   - 状态栏与摄像头缺口只平移/内边距上层控件，不改根布局和视频尺寸。
+ *   - 播放页始终全屏，状态栏和导航栏都隐藏；
+ *   - 顶部信息栏不再额外下移，避免首次打开和唤出控件时位置不一致；
+ *   - 左右/底部只平移控件避让缺口，不改根布局和视频尺寸。
  */
 public final class Guard {
     private static final String TAG = "HGTVFillFix";
@@ -55,6 +62,13 @@ public final class Guard {
     private static final String PREFS = "hgtv_fillfix_prefs";
     private static final String RESUME_KEY = "resume_last_episode";
     private static final String RESUME_TAG = "hgtv_fillfix_resume_row";
+    private static final String ACCOUNT_CACHE = "native-account-cache-v1";
+    private static final String SESSION_PREFS = "native-session-v1";
+    private static final String ACCOUNT_KEY = "account";
+    private static final long CLOUD_RESUME_TIMEOUT_MS = 4000L;
+    private static final long PLAYER_INFO_INTERVAL_MS = 2000L;
+    private static final WeakHashMap<Activity, Long> PLAYER_INFO_LAST =
+            new WeakHashMap<Activity, Long>();
     private static volatile boolean resumeHandled;
 
     private static volatile Field intField;
@@ -119,12 +133,15 @@ public final class Guard {
             boolean landscape = activity.getResources().getConfiguration().orientation
                     == Configuration.ORIENTATION_LANDSCAPE;
             boolean controlsVisible = readBoolean(activity, "j0", true);
-            boolean hideStatusBar = landscape && !controlsVisible;
+            // 播放页始终全屏。系统栏显隐会改变控件的第一帧布局，和后续点击后的布局不一致；
+            // 直接不显示状态栏，应用自己的标题/状态信息仍在，控件位置也保持稳定。
+            boolean hideStatusBar = true;
 
             int[] cutout = readCutoutInsets(activity);
             int[] bars = readSystemBarInsets(activity);
             int left = Math.max(cutout[0], bars[0]);
-            int top = Math.max(cutout[1], bars[1]);
+            // 状态栏已隐藏，顶部不再额外下移信息栏，避免标题距离顶部过远。
+            int top = 0;
             int right = Math.max(cutout[2], bars[2]);
             int bottom = Math.max(cutout[3], bars[3]);
 
@@ -136,6 +153,25 @@ public final class Guard {
                     + " bars=" + rect(bars));
         } catch (Throwable t) {
             Log.e(TAG, "chrome", t);
+        }
+    }
+
+    /** 控件可见时，顶部信息栏和网速一起按 2 秒刷新。 */
+    public static boolean shouldRefreshPlayerInfo(Activity activity) {
+        if (activity == null) {
+            return false;
+        }
+        try {
+            long now = SystemClock.elapsedRealtime();
+            Long last = PLAYER_INFO_LAST.get(activity);
+            if (last != null && now - last.longValue() < PLAYER_INFO_INTERVAL_MS) {
+                return false;
+            }
+            PLAYER_INFO_LAST.put(activity, Long.valueOf(now));
+            return true;
+        } catch (Throwable t) {
+            Log.e(TAG, "playerInfoTick", t);
+            return false;
         }
     }
 
@@ -301,7 +337,7 @@ public final class Guard {
             title.setTextColor(0xFFFFFFFF);
             title.setTextSize(15);
             TextView desc = new TextView(ctx);
-            desc.setText("打开应用后自动回到上次观看的剧集和进度；默认开启");
+            desc.setText("按账号云端历史回到上次观看的剧集和进度，多设备同步；未登录时用本机进度");
             desc.setTextColor(0xFFB8B8B8);
             desc.setTextSize(12);
             desc.setPadding(0, dp(ctx, 3), dp(ctx, 8), 0);
@@ -339,7 +375,7 @@ public final class Guard {
     }
 
     /** 主页 onCreate 末尾调用：默认开启时，自动打开上次观看的剧集和进度。 */
-    public static void maybeAutoResume(Activity activity) {
+    public static void maybeAutoResume(final Activity activity) {
         if (activity == null || resumeHandled) {
             return;
         }
@@ -349,6 +385,62 @@ public final class Guard {
             if (!prefs.getBoolean(RESUME_KEY, true)) {
                 return;
             }
+
+            if (!hasAccountSession(activity)) {
+                resumeStored(activity, null);
+                return;
+            }
+
+            // 在线时直接取账号云端最新历史；慢或失败再用应用保存的云端快照，
+            // 都没有才回到本机进度。这样换设备后不会先打开本机旧进度。
+            final JSONObject cached = latestCloudHistory(activity);
+            final AtomicBoolean finished = new AtomicBoolean(false);
+            final Handler handler = new Handler(Looper.getMainLooper());
+            final Runnable fallback = new Runnable() {
+                @Override
+                public void run() {
+                    if (finished.compareAndSet(false, true)) {
+                        Log.i(TAG, "cloudResume timeout fallback");
+                        resumeStored(activity, cached);
+                    }
+                }
+            };
+            handler.postDelayed(fallback, CLOUD_RESUME_TIMEOUT_MS);
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final JSONObject live = fetchCloudHistory(activity);
+                    handler.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (!finished.compareAndSet(false, true)) {
+                                return;
+                            }
+                            handler.removeCallbacks(fallback);
+                            // 在线历史是权威来源，即使其时间戳比本机旧也照用；
+                            // 只有在线请求失败/超时才退回账号缓存或本机进度。
+                            if (live != null) {
+                                if (startResume(activity, live, "cloud-live",
+                                        "account-api", live.optLong("updatedAt", 0L))) {
+                                    return;
+                                }
+                            }
+                            resumeStored(activity, cached);
+                        }
+                    });
+                }
+            }).start();
+        } catch (Throwable t) {
+            Log.e(TAG, "autoResume", t);
+        }
+    }
+
+    private static void resumeStored(Activity activity, JSONObject cloud) {
+        if (cloud != null && startResume(activity, cloud, "cloud", "account-cache",
+                cloud.optLong("updatedAt", 0L))) {
+            return;
+        }
+        try {
             File dir = new File(activity.getFilesDir(), "library/progress");
             File[] files = dir.listFiles();
             if (files == null || files.length == 0) {
@@ -380,21 +472,157 @@ public final class Guard {
             if (best == null) {
                 return;
             }
-            JSONObject series = best.optJSONObject("series");
+            startResume(activity, best, "local", bestFile == null ? "?" : bestFile.getName(), bestTime);
+        } catch (Throwable t) {
+            Log.e(TAG, "localResume", t);
+        }
+    }
+
+    /** 读取应用保存的云端账号历史，取 updatedAt 最新的一条。 */
+    private static JSONObject latestCloudHistory(Activity activity) {
+        try {
+            if (!hasAccountSession(activity)) {
+                return null;
+            }
+
+            SharedPreferences cache = activity.getSharedPreferences(ACCOUNT_CACHE, Context.MODE_PRIVATE);
+            String raw = cache.getString(ACCOUNT_KEY, null);
+            if (raw == null || raw.length() == 0) {
+                return null;
+            }
+            JSONObject account = new JSONObject(raw);
+            JSONObject profile = account.optJSONObject("profile");
+            if (profile == null || profile.optBoolean("anonymous", false)) {
+                return null;
+            }
+            JSONArray history = account.optJSONArray("history");
+            if (history == null) {
+                return null;
+            }
+
+            JSONObject best = null;
+            long bestTime = Long.MIN_VALUE;
+            for (int i = 0; i < history.length(); i++) {
+                JSONObject item = history.optJSONObject(i);
+                if (item == null) {
+                    continue;
+                }
+                JSONObject series = item.optJSONObject("series");
+                if (series == null || series.optString("id", "").length() == 0
+                        || item.optInt("episodeIndex", -1) < 0) {
+                    continue;
+                }
+                long updated = item.optLong("updatedAt", 0L);
+                if (updated > bestTime) {
+                    bestTime = updated;
+                    best = item;
+                }
+            }
+            return best;
+        } catch (Throwable t) {
+            Log.e(TAG, "cloudResume", t);
+            return null;
+        }
+    }
+
+    private static boolean hasAccountSession(Activity activity) {
+        SharedPreferences session = activity.getSharedPreferences(SESSION_PREFS, Context.MODE_PRIVATE);
+        String token = session.getString("session-token", "");
+        String cookie = session.getString("account-cookie", "");
+        return token.length() > 0 || cookie.length() > 0;
+    }
+
+    /**
+     * 调用应用自己的账号接口读取线上历史。
+     * 返回结构与账号缓存一致的最小记录；接口/反射失败返回 null 交给保存的快照。
+     */
+    private static JSONObject fetchCloudHistory(Activity activity) {
+        try {
+            Class<?> bridge = Class.forName("c1.a");
+            Method account = bridge.getDeclaredMethod("h", Context.class);
+            Object repo = account.invoke(null, activity.getApplicationContext());
+            Class<?> repoClass = Class.forName("O0.s0");
+            Class<?> historyApi = Class.forName("O0.h1");
+            Method read = historyApi.getDeclaredMethod("h", repoClass);
+            Object rawList = read.invoke(null, repo);
+            if (!(rawList instanceof List)) {
+                Log.e(TAG, "cloudFetch result=" + rawList);
+                return null;
+            }
+
+            Class<?> entryClass = Class.forName("O0.f");
+            Field seriesField = entryClass.getDeclaredField("a");
+            Field episodeField = entryClass.getDeclaredField("b");
+            Field updatedField = entryClass.getDeclaredField("d");
+            Field positionField = entryClass.getDeclaredField("f");
+            Class<?> seriesClass = Class.forName("O0.F3");
+            Field idField = seriesClass.getDeclaredField("a");
+            Field titleField = seriesClass.getDeclaredField("b");
+            seriesField.setAccessible(true);
+            episodeField.setAccessible(true);
+            updatedField.setAccessible(true);
+            positionField.setAccessible(true);
+            idField.setAccessible(true);
+            titleField.setAccessible(true);
+
+            JSONObject best = null;
+            long bestTime = Long.MIN_VALUE;
+            List<?> list = (List<?>) rawList;
+            for (Object item : list) {
+                if (item == null) {
+                    continue;
+                }
+                Object series = seriesField.get(item);
+                if (series == null) {
+                    continue;
+                }
+                String id = String.valueOf(idField.get(series));
+                int episode = episodeField.getInt(item);
+                long updated = updatedField.getLong(item);
+                if (id.length() == 0 || "null".equals(id) || episode < 0 || updated <= bestTime) {
+                    continue;
+                }
+                JSONObject seriesJson = new JSONObject();
+                seriesJson.put("id", id);
+                Object title = titleField.get(series);
+                seriesJson.put("title", title == null ? "" : String.valueOf(title));
+                JSONObject record = new JSONObject();
+                record.put("series", seriesJson);
+                record.put("episodeIndex", episode);
+                record.put("position", positionField.getLong(item));
+                record.put("updatedAt", updated);
+                best = record;
+                bestTime = updated;
+            }
+            Log.i(TAG, "cloudFetch count=" + list.size()
+                    + " latest=" + (best == null ? "none" : best.optJSONObject("series").optString("id"))
+                    + " updatedAt=" + bestTime);
+            return best;
+        } catch (Throwable t) {
+            Log.e(TAG, "cloudFetch", t);
+            return null;
+        }
+    }
+
+    /** 用统一格式的剧集记录打开播放页。 */
+    private static boolean startResume(Activity activity, JSONObject record,
+                                       String source, String detail, long updatedAt) {
+        try {
+            JSONObject series = record.optJSONObject("series");
             if (series == null) {
-                return;
+                return false;
             }
             String seriesId = series.optString("id", "");
-            int episode = best.optInt("episodeIndex", -1);
+            int episode = record.optInt("episodeIndex", -1);
             if (seriesId.length() == 0 || episode < 0) {
-                return;
+                return false;
             }
             Intent intent = new Intent();
             intent.setClassName(activity, "com.hgtv.star.phone.PhonePlayerOpaqueActivity");
             intent.putExtra("series_id", seriesId);
             intent.putExtra("title", series.optString("title", ""));
             intent.putExtra("episode", episode);
-            long position = best.optLong("position", 0L);
+            long position = record.optLong("position", 0L);
             if (position > 0L) {
                 intent.putExtra("position_ms", position);
             }
@@ -406,11 +634,14 @@ public final class Guard {
                     == Configuration.ORIENTATION_LANDSCAPE) {
                 intent.putExtra("fullscreen", true);
             }
-            Log.i(TAG, "autoResume series=" + seriesId + " episode=" + episode
-                    + " position=" + position + " file=" + (bestFile == null ? "?" : bestFile.getName()));
+            Log.i(TAG, "autoResume source=" + source + " series=" + seriesId
+                    + " episode=" + episode + " position=" + position
+                    + " updatedAt=" + updatedAt + " detail=" + detail);
             activity.startActivity(intent);
+            return true;
         } catch (Throwable t) {
-            Log.e(TAG, "autoResume", t);
+            Log.e(TAG, "startResume " + source, t);
+            return false;
         }
     }
 

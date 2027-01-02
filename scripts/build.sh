@@ -2,7 +2,7 @@
 # 一条龙：取官方 APK（或本地指定）→ 打方向补丁 → 用固定 fork 密钥签名。
 #
 #   bash scripts/build.sh [官方 APK]
-#   HGTV_KS_PASS=... bash scripts/build.sh
+#   HGTV_KS_PASS=... HGTV_REVISION=r2 bash scripts/build.sh
 #
 # 不传 APK 时自动下载上游最新 Release（走镜像）。
 set -euo pipefail
@@ -27,11 +27,18 @@ fi
 
 VER=$(basename "$APK" | sed -n 's/^HGTV_\(.*\)\.apk$/\1/p')
 [ -n "$VER" ] || VER=$(date +%Y%m%d)
+REVISION=${HGTV_REVISION:-}
+SUFFIX=""
 OUT="$ROOT/dist/HGTV_${VER}-fork.apk"
+if [ -n "$REVISION" ]; then
+  SUFFIX="-$REVISION"
+  OUT="$ROOT/dist/HGTV_${VER}-${REVISION}-fork.apk"
+fi
 
 python3 "$ROOT/tools/patch_apk.py" \
   --input "$APK" --out "$OUT" \
   --keystore "$KS" --ks-pass "$KS_PASS" --alias "$ALIAS" \
+  --version-name-suffix="$SUFFIX" \
   --report "$ROOT/dist/patch-report.json"
 
 echo "产物：$OUT"
